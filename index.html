@@ -1,0 +1,717 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MLB Position Tracker</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #0a0a0a; font-family: system-ui, -apple-system, sans-serif; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    function MLBPositionTracker() {
+      const [positions, setPositions] = useState([]);
+      const [games, setGames] = useState([]);
+      const [loading, setLoading] = useState(true);
+      const [lastUpdate, setLastUpdate] = useState(null);
+      const [activeTab, setActiveTab] = useState('scanner');
+      const [showAddPosition, setShowAddPosition] = useState(false);
+      const [selectedGame, setSelectedGame] = useState(null);
+      const [newPosition, setNewPosition] = useState({
+        side: 'NO', threshold: '', price: '', contracts: ''
+      });
+
+      const getMockGames = () => {
+        return [
+          { id: 'mock1', away: 'NYY', home: 'BOS', awayFull: 'New York Yankees', homeFull: 'Boston Red Sox', awayScore: 3, homeScore: 2, totalRuns: 5, inning: 6, inningHalf: 'Top', inningsPlayed: 5.5, inningsRemaining: 3.5, pace: '0.91', projected: '8.2', status: 'STATUS_IN_PROGRESS', statusText: 'Top 6th', startTime: '7:05 PM', isLive: true, isFinal: false, extraInnings: false },
+          { id: 'mock2', away: 'LAD', home: 'SF', awayFull: 'Los Angeles Dodgers', homeFull: 'San Francisco Giants', awayScore: 1, homeScore: 0, totalRuns: 1, inning: 4, inningHalf: 'Bot', inningsPlayed: 3.5, inningsRemaining: 5.5, pace: '0.29', projected: '2.6', status: 'STATUS_IN_PROGRESS', statusText: 'Bot 4th', startTime: '7:15 PM', isLive: true, isFinal: false, extraInnings: false },
+          { id: 'mock3', away: 'HOU', home: 'TEX', awayFull: 'Houston Astros', homeFull: 'Texas Rangers', awayScore: 4, homeScore: 4, totalRuns: 8, inning: 8, inningHalf: 'Top', inningsPlayed: 7.5, inningsRemaining: 1.5, pace: '1.07', projected: '9.6', status: 'STATUS_IN_PROGRESS', statusText: 'Top 8th', startTime: '8:05 PM', isLive: true, isFinal: false, extraInnings: false },
+          { id: 'mock4', away: 'CHC', home: 'STL', awayFull: 'Chicago Cubs', homeFull: 'St. Louis Cardinals', awayScore: 0, homeScore: 0, totalRuns: 0, inning: 0, inningHalf: '', inningsPlayed: 0, inningsRemaining: 9, pace: '0.00', projected: '0.0', status: 'STATUS_SCHEDULED', statusText: '8:15 PM', startTime: '8:15 PM', isLive: false, isFinal: false, extraInnings: false },
+          { id: 'mock5', away: 'ATL', home: 'PHI', awayFull: 'Atlanta Braves', homeFull: 'Philadelphia Phillies', awayScore: 0, homeScore: 0, totalRuns: 0, inning: 0, inningHalf: '', inningsPlayed: 0, inningsRemaining: 9, pace: '0.00', projected: '0.0', status: 'STATUS_SCHEDULED', statusText: '7:40 PM', startTime: '7:40 PM', isLive: false, isFinal: false, extraInnings: false },
+          { id: 'mock6', away: 'SD', home: 'ARI', awayFull: 'San Diego Padres', homeFull: 'Arizona Diamondbacks', awayScore: 6, homeScore: 3, totalRuns: 9, inning: 9, inningHalf: '', inningsPlayed: 9, inningsRemaining: 0, pace: '1.00', projected: '9.0', status: 'STATUS_FINAL', statusText: 'Final', startTime: '4:10 PM', isLive: false, isFinal: true, extraInnings: false },
+        ];
+      };
+
+      const fetchGames = async () => {
+        try {
+          const res = await fetch('https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/scoreboard');
+          const data = await res.json();
+          let parsed = (data.events || []).map(ev => {
+            const comp = ev.competitions?.[0] || {};
+            const away = comp.competitors?.find(c => c.homeAway === 'away') || {};
+            const home = comp.competitors?.find(c => c.homeAway === 'home') || {};
+            const status = ev.status || {};
+            
+            const awayScore = parseInt(away.score) || 0;
+            const homeScore = parseInt(home.score) || 0;
+            const totalRuns = awayScore + homeScore;
+            
+            let inning = 0;
+            let inningHalf = '';
+            if (status.type?.name === 'STATUS_IN_PROGRESS') {
+              inning = parseInt(status.period) || 0;
+              inningHalf = status.type?.shortDetail?.includes('Top') ? 'Top' : 'Bot';
+            } else if (status.type?.name === 'STATUS_FINAL') {
+              inning = 9;
+            }
+            
+            let inningsPlayed = 0;
+            if (status.type?.name === 'STATUS_FINAL') {
+              inningsPlayed = 9;
+            } else if (status.type?.name === 'STATUS_IN_PROGRESS') {
+              inningsPlayed = inning - 1 + (inningHalf === 'Bot' ? 0.5 : 0);
+            }
+            
+            const pace = inningsPlayed > 0 ? totalRuns / inningsPlayed : 0;
+            const projected = pace * 9;
+            const inningsRemaining = Math.max(0, 9 - inningsPlayed);
+            
+            return {
+              id: ev.id,
+              away: away.team?.abbreviation || 'AWAY',
+              home: home.team?.abbreviation || 'HOME',
+              awayFull: away.team?.displayName || 'Away Team',
+              homeFull: home.team?.displayName || 'Home Team',
+              awayScore,
+              homeScore,
+              totalRuns,
+              inning,
+              inningHalf,
+              inningsPlayed,
+              inningsRemaining,
+              pace: pace.toFixed(2),
+              projected: projected.toFixed(1),
+              status: status.type?.name || 'SCHEDULED',
+              statusText: status.type?.shortDetail || 'Scheduled',
+              startTime: new Date(ev.date).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
+              isLive: status.type?.name === 'STATUS_IN_PROGRESS',
+              isFinal: status.type?.name === 'STATUS_FINAL',
+              extraInnings: inning > 9
+            };
+          });
+          if (parsed.length === 0) {
+            parsed = getMockGames();
+          }
+          setGames(parsed);
+          setLastUpdate(new Date());
+          setLoading(false);
+        } catch (e) {
+          console.error('Fetch error:', e);
+          setGames(getMockGames());
+          setLastUpdate(new Date());
+          setLoading(false);
+        }
+      };
+
+      useEffect(() => {
+        fetchGames();
+        const interval = setInterval(fetchGames, 30000);
+        return () => clearInterval(interval);
+      }, []);
+
+      useEffect(() => {
+        if (games.length === 0) return;
+        setPositions(prev => prev.map(pos => {
+          const game = games.find(g => g.id === pos.gameId);
+          if (!game) return pos;
+          
+          const cushion = pos.side === 'NO' 
+            ? pos.threshold - game.totalRuns 
+            : game.totalRuns - pos.threshold;
+          
+          const paceAllowed = game.inningsRemaining > 0 
+            ? cushion / game.inningsRemaining 
+            : 0;
+          
+          let status = 'ON TRACK';
+          if (game.isFinal) {
+            status = cushion >= 0 ? 'WON ✓' : 'LOST ✗';
+          } else if (cushion >= 4) {
+            status = 'VERY SAFE';
+          } else if (cushion >= 2.5) {
+            status = 'LOOKING GOOD';
+          } else if (cushion >= 1) {
+            status = 'ON TRACK';
+          } else if (cushion >= 0) {
+            status = 'TIGHT';
+          } else {
+            status = 'DANGER';
+          }
+          
+          const won = game.isFinal && cushion >= 0;
+          const lost = game.isFinal && cushion < 0;
+          const pnl = won ? (100 - pos.price) * pos.contracts / 100 
+                     : lost ? -pos.price * pos.contracts / 100 
+                     : 0;
+          
+          return {
+            ...pos,
+            totalRuns: game.totalRuns,
+            inningsPlayed: game.inningsPlayed,
+            inningsRemaining: game.inningsRemaining,
+            pace: game.pace,
+            projected: game.projected,
+            cushion,
+            paceAllowed: paceAllowed.toFixed(2),
+            status,
+            pnl,
+            isLive: game.isLive,
+            isFinal: game.isFinal,
+            extraInningsRisk: game.inning >= 8 && game.awayScore === game.homeScore
+          };
+        }));
+      }, [games]);
+
+      const calcEdgeScore = (game, side, threshold) => {
+        if (!game) return { total: 0, breakdown: {} };
+        
+        let fatigue = 0, pace = 0, context = 0, cushion = 0;
+        const notes = [];
+        
+        fatigue = 2;
+        notes.push('Fatigue: +2 (baseline)');
+        
+        const rpi = parseFloat(game.pace) || 0.7;
+        if (rpi <= 0.55) { pace = 3; notes.push(`Pace: +3 (slow ${rpi} RPI)`); }
+        else if (rpi <= 0.65) { pace = 2; notes.push(`Pace: +2 (${rpi} RPI)`); }
+        else if (rpi <= 0.75) { pace = 1; notes.push(`Pace: +1 (${rpi} RPI)`); }
+        else if (rpi <= 0.90) { pace = 0; notes.push(`Pace: +0 (${rpi} RPI)`); }
+        else { pace = -1; notes.push(`Pace: -1 (shootout ${rpi} RPI)`); }
+        
+        context = 0;
+        notes.push('Context: +0 (neutral)');
+        
+        const projectedTotal = parseFloat(game.projected) || 0;
+        const cushionVal = threshold - projectedTotal;
+        if (side === 'NO') {
+          if (cushionVal >= 3.0) { cushion = 3; notes.push(`Cushion: +3 (${cushionVal.toFixed(1)} runs)`); }
+          else if (cushionVal >= 2.0) { cushion = 2; notes.push(`Cushion: +2 (${cushionVal.toFixed(1)} runs)`); }
+          else if (cushionVal >= 1.0) { cushion = 1; notes.push(`Cushion: +1 (${cushionVal.toFixed(1)} runs)`); }
+          else { cushion = 0; notes.push(`Cushion: +0 (${cushionVal.toFixed(1)} runs)`); }
+        } else {
+          const yesCushion = projectedTotal - threshold;
+          if (yesCushion >= 3.0) { cushion = 3; notes.push(`Cushion: +3 (${yesCushion.toFixed(1)} over)`); }
+          else if (yesCushion >= 2.0) { cushion = 2; notes.push(`Cushion: +2 (${yesCushion.toFixed(1)} over)`); }
+          else if (yesCushion >= 1.0) { cushion = 1; notes.push(`Cushion: +1 (${yesCushion.toFixed(1)} over)`); }
+          else { cushion = 0; notes.push(`Cushion: +0 (${yesCushion.toFixed(1)} over)`); }
+        }
+        
+        const total = Math.max(0, Math.min(10, fatigue + pace + context + cushion));
+        
+        let rating = 'SKIP';
+        if (total >= 8) rating = 'STRONG';
+        else if (total >= 6) rating = 'GOOD';
+        else if (total >= 4) rating = 'LEAN';
+        
+        return { total, rating, fatigue, pace, context, cushion, notes };
+      };
+
+      const addPosition = () => {
+        if (!selectedGame || !newPosition.threshold || !newPosition.price || !newPosition.contracts) return;
+        
+        const game = games.find(g => g.id === selectedGame);
+        if (!game) return;
+        
+        const pos = {
+          id: Date.now(),
+          gameId: game.id,
+          gameLabel: `${game.away} @ ${game.home}`,
+          side: newPosition.side,
+          threshold: parseFloat(newPosition.threshold),
+          price: parseFloat(newPosition.price),
+          contracts: parseInt(newPosition.contracts),
+          totalRuns: game.totalRuns,
+          inningsPlayed: game.inningsPlayed,
+          inningsRemaining: game.inningsRemaining,
+          pace: game.pace,
+          projected: game.projected,
+          cushion: 0,
+          status: 'PENDING',
+          pnl: 0
+        };
+        
+        setPositions(prev => [...prev, pos]);
+        setNewPosition({ side: 'NO', threshold: '', price: '', contracts: '' });
+        setSelectedGame(null);
+        setShowAddPosition(false);
+      };
+
+      const removePosition = (id) => {
+        setPositions(prev => prev.filter(p => p.id !== id));
+      };
+
+      const totalPnL = positions.reduce((sum, p) => sum + (p.pnl || 0), 0);
+      const openPositions = positions.filter(p => !p.isFinal);
+      const closedPositions = positions.filter(p => p.isFinal);
+
+      const getStatusColor = (status) => {
+        if (status?.includes('WON')) return '#22c55e';
+        if (status?.includes('LOST') || status === 'DANGER') return '#ef4444';
+        if (status === 'VERY SAFE') return '#22c55e';
+        if (status === 'LOOKING GOOD') return '#84cc16';
+        if (status === 'ON TRACK') return '#eab308';
+        if (status === 'TIGHT') return '#f97316';
+        return '#6b7280';
+      };
+
+      const liveGames = games.filter(g => g.isLive);
+      const upcomingGames = games.filter(g => g.status === 'STATUS_SCHEDULED');
+      const finalGames = games.filter(g => g.isFinal);
+
+      return (
+        <div style={{ background: '#0a0a0a', minHeight: '100vh', color: '#fff', fontFamily: 'system-ui, -apple-system, sans-serif' }}>
+          <div style={{ background: '#111', borderBottom: '1px solid #222', padding: '16px 20px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 700 }}>⚾ MLB Position Tracker</h1>
+                <p style={{ margin: '4px 0 0', color: '#666', fontSize: '13px' }}>
+                  Last update: {lastUpdate ? lastUpdate.toLocaleTimeString() : 'Loading...'}
+                </p>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <div style={{ fontSize: '13px', color: '#888' }}>Total P&L</div>
+                <div style={{ fontSize: '28px', fontWeight: 700, color: totalPnL >= 0 ? '#22c55e' : '#ef4444' }}>
+                  {totalPnL >= 0 ? '+' : ''}{totalPnL.toFixed(2)}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', borderBottom: '1px solid #222', background: '#111' }}>
+            {['scanner', 'scoreboard', 'positions'].map(tab => (
+              <button
+                key={tab}
+                onClick={() => setActiveTab(tab)}
+                style={{
+                  flex: 1, padding: '12px', border: 'none', background: activeTab === tab ? '#1a1a1a' : 'transparent',
+                  color: activeTab === tab ? '#fff' : '#666', cursor: 'pointer', fontSize: '14px', fontWeight: 600,
+                  borderBottom: activeTab === tab ? '2px solid #3b82f6' : '2px solid transparent'
+                }}
+              >
+                {tab.charAt(0).toUpperCase() + tab.slice(1)}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ padding: '16px' }}>
+            {activeTab === 'positions' && (
+              <div>
+                <button
+                  onClick={() => setShowAddPosition(!showAddPosition)}
+                  style={{
+                    width: '100%', padding: '14px', background: '#3b82f6', color: '#fff', border: 'none',
+                    borderRadius: '8px', fontSize: '15px', fontWeight: 600, cursor: 'pointer', marginBottom: '16px'
+                  }}
+                >
+                  {showAddPosition ? '✕ Cancel' : '+ Add Position'}
+                </button>
+
+                {showAddPosition && (
+                  <div style={{ background: '#151515', borderRadius: '12px', padding: '16px', marginBottom: '16px', border: '1px solid #222' }}>
+                    <div style={{ marginBottom: '12px' }}>
+                      <label style={{ fontSize: '12px', color: '#888', display: 'block', marginBottom: '6px' }}>Select Game</label>
+                      <select
+                        value={selectedGame || ''}
+                        onChange={(e) => setSelectedGame(e.target.value)}
+                        style={{ width: '100%', padding: '10px', background: '#222', color: '#fff', border: '1px solid #333', borderRadius: '6px', fontSize: '14px' }}
+                      >
+                        <option value="">Choose a game...</option>
+                        {games.filter(g => !g.isFinal).map(g => (
+                          <option key={g.id} value={g.id}>
+                            {g.away} @ {g.home} {g.isLive ? `(${g.inningHalf} ${g.inning})` : `(${g.startTime})`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
+                      <div>
+                        <label style={{ fontSize: '12px', color: '#888', display: 'block', marginBottom: '6px' }}>Side</label>
+                        <select
+                          value={newPosition.side}
+                          onChange={(e) => setNewPosition(p => ({ ...p, side: e.target.value }))}
+                          style={{ width: '100%', padding: '10px', background: '#222', color: '#fff', border: '1px solid #333', borderRadius: '6px' }}
+                        >
+                          <option value="NO">NO (Under)</option>
+                          <option value="YES">YES (Over)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '12px', color: '#888', display: 'block', marginBottom: '6px' }}>Threshold</label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          placeholder="8.5"
+                          value={newPosition.threshold}
+                          onChange={(e) => setNewPosition(p => ({ ...p, threshold: e.target.value }))}
+                          style={{ width: '100%', padding: '10px', background: '#222', color: '#fff', border: '1px solid #333', borderRadius: '6px', boxSizing: 'border-box' }}
+                        />
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '16px' }}>
+                      <div>
+                        <label style={{ fontSize: '12px', color: '#888', display: 'block', marginBottom: '6px' }}>Entry Price (¢)</label>
+                        <input
+                          type="number"
+                          placeholder="65"
+                          value={newPosition.price}
+                          onChange={(e) => setNewPosition(p => ({ ...p, price: e.target.value }))}
+                          style={{ width: '100%', padding: '10px', background: '#222', color: '#fff', border: '1px solid #333', borderRadius: '6px', boxSizing: 'border-box' }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '12px', color: '#888', display: 'block', marginBottom: '6px' }}>Contracts</label>
+                        <input
+                          type="number"
+                          placeholder="10"
+                          value={newPosition.contracts}
+                          onChange={(e) => setNewPosition(p => ({ ...p, contracts: e.target.value }))}
+                          style={{ width: '100%', padding: '10px', background: '#222', color: '#fff', border: '1px solid #333', borderRadius: '6px', boxSizing: 'border-box' }}
+                        />
+                      </div>
+                    </div>
+
+                    {selectedGame && (
+                      <div style={{ background: '#1a1a1a', padding: '12px', borderRadius: '8px', marginBottom: '16px' }}>
+                        {(() => {
+                          const game = games.find(g => g.id === selectedGame);
+                          const edge = calcEdgeScore(game, newPosition.side, parseFloat(newPosition.threshold) || 8.5);
+                          return (
+                            <div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                                <span style={{ color: '#888' }}>Edge Score</span>
+                                <span style={{ 
+                                  fontWeight: 700, 
+                                  color: edge.total >= 8 ? '#22c55e' : edge.total >= 6 ? '#84cc16' : edge.total >= 4 ? '#eab308' : '#ef4444'
+                                }}>
+                                  {edge.total}/10 — {edge.rating}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: '12px', color: '#666' }}>
+                                {edge.notes.map((n, i) => <div key={i}>{n}</div>)}
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    )}
+
+                    <button
+                      onClick={addPosition}
+                      disabled={!selectedGame || !newPosition.threshold || !newPosition.price || !newPosition.contracts}
+                      style={{
+                        width: '100%', padding: '14px', background: '#22c55e', color: '#fff', border: 'none',
+                        borderRadius: '8px', fontSize: '15px', fontWeight: 600, cursor: 'pointer',
+                        opacity: (!selectedGame || !newPosition.threshold || !newPosition.price || !newPosition.contracts) ? 0.5 : 1
+                      }}
+                    >
+                      Add Position
+                    </button>
+                  </div>
+                )}
+
+                {openPositions.length > 0 && (
+                  <div style={{ marginBottom: '24px' }}>
+                    <h3 style={{ fontSize: '14px', color: '#888', marginBottom: '12px', fontWeight: 600 }}>
+                      OPEN POSITIONS ({openPositions.length})
+                    </h3>
+                    {openPositions.map(pos => (
+                      <div key={pos.id} style={{ background: '#151515', borderRadius: '12px', padding: '16px', marginBottom: '12px', border: '1px solid #222' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
+                          <div>
+                            <div style={{ fontWeight: 600, fontSize: '16px' }}>{pos.gameLabel}</div>
+                            <div style={{ fontSize: '13px', color: '#888' }}>
+                              {pos.side} {pos.threshold} @ {pos.price}¢ × {pos.contracts}
+                            </div>
+                          </div>
+                          <div style={{ 
+                            padding: '4px 10px', 
+                            borderRadius: '6px', 
+                            fontSize: '12px', 
+                            fontWeight: 700,
+                            background: getStatusColor(pos.status) + '22',
+                            color: getStatusColor(pos.status)
+                          }}>
+                            {pos.status}
+                          </div>
+                        </div>
+                        
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px', marginBottom: '12px' }}>
+                          <div style={{ background: '#1a1a1a', padding: '8px', borderRadius: '6px', textAlign: 'center' }}>
+                            <div style={{ fontSize: '11px', color: '#666' }}>Runs</div>
+                            <div style={{ fontSize: '18px', fontWeight: 700 }}>{pos.totalRuns}</div>
+                          </div>
+                          <div style={{ background: '#1a1a1a', padding: '8px', borderRadius: '6px', textAlign: 'center' }}>
+                            <div style={{ fontSize: '11px', color: '#666' }}>Innings Left</div>
+                            <div style={{ fontSize: '18px', fontWeight: 700 }}>{pos.inningsRemaining?.toFixed(1)}</div>
+                          </div>
+                          <div style={{ background: '#1a1a1a', padding: '8px', borderRadius: '6px', textAlign: 'center' }}>
+                            <div style={{ fontSize: '11px', color: '#666' }}>Cushion</div>
+                            <div style={{ fontSize: '18px', fontWeight: 700, color: pos.cushion >= 0 ? '#22c55e' : '#ef4444' }}>
+                              {pos.cushion >= 0 ? '+' : ''}{pos.cushion?.toFixed(1)}
+                            </div>
+                          </div>
+                          <div style={{ background: '#1a1a1a', padding: '8px', borderRadius: '6px', textAlign: 'center' }}>
+                            <div style={{ fontSize: '11px', color: '#666' }}>Pace Allowed</div>
+                            <div style={{ fontSize: '18px', fontWeight: 700 }}>{pos.paceAllowed}</div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <div style={{ fontSize: '13px', color: '#666' }}>
+                            Pace: {pos.pace} RPI | Proj: {pos.projected}
+                            {pos.extraInningsRisk && <span style={{ color: '#f97316', marginLeft: '8px' }}>⚠️ EXTRAS RISK</span>}
+                          </div>
+                          <button
+                            onClick={() => removePosition(pos.id)}
+                            style={{ background: '#331', color: '#f87171', border: 'none', padding: '6px 12px', borderRadius: '6px', fontSize: '12px', cursor: 'pointer' }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {closedPositions.length > 0 && (
+                  <div>
+                    <h3 style={{ fontSize: '14px', color: '#888', marginBottom: '12px', fontWeight: 600 }}>
+                      CLOSED ({closedPositions.length})
+                    </h3>
+                    {closedPositions.map(pos => (
+                      <div key={pos.id} style={{ background: '#111', borderRadius: '10px', padding: '14px', marginBottom: '8px', border: '1px solid #222', opacity: 0.8 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <div>
+                            <span style={{ fontWeight: 600 }}>{pos.gameLabel}</span>
+                            <span style={{ color: '#666', marginLeft: '8px' }}>{pos.side} {pos.threshold}</span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                            <span style={{ 
+                              fontWeight: 700, 
+                              color: pos.pnl >= 0 ? '#22c55e' : '#ef4444'
+                            }}>
+                              {pos.pnl >= 0 ? '+' : ''}{pos.pnl.toFixed(2)}
+                            </span>
+                            <span style={{ color: pos.status.includes('WON') ? '#22c55e' : '#ef4444', fontSize: '14px' }}>
+                              {pos.status}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {positions.length === 0 && (
+                  <div style={{ textAlign: 'center', padding: '40px', color: '#444' }}>
+                    <div style={{ fontSize: '48px', marginBottom: '12px' }}>⚾</div>
+                    <div>No positions yet. Add one above.</div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'scanner' && (
+              <div>
+                <h3 style={{ fontSize: '14px', color: '#888', marginBottom: '12px', fontWeight: 600 }}>
+                  EDGE SCANNER — Live Games Ranked
+                </h3>
+                {liveGames.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '40px', color: '#444' }}>
+                    No live games right now
+                  </div>
+                ) : (
+                  liveGames.map(game => {
+                    const noEdge = calcEdgeScore(game, 'NO', 8.5);
+                    const yesEdge = calcEdgeScore(game, 'YES', 8.5);
+                    return (
+                      <div key={game.id} style={{ background: '#151515', borderRadius: '12px', padding: '16px', marginBottom: '12px', border: '1px solid #222' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px' }}>
+                          <div>
+                            <div style={{ fontWeight: 600, fontSize: '16px' }}>{game.away} @ {game.home}</div>
+                            <div style={{ fontSize: '13px', color: '#888' }}>{game.inningHalf} {game.inning} | {game.awayScore}-{game.homeScore}</div>
+                          </div>
+                          <div style={{ textAlign: 'right' }}>
+                            <div style={{ fontSize: '24px', fontWeight: 700 }}>{game.totalRuns}</div>
+                            <div style={{ fontSize: '11px', color: '#666' }}>total runs</div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px', marginBottom: '12px' }}>
+                          <div style={{ background: '#1a1a1a', padding: '8px', borderRadius: '6px', textAlign: 'center' }}>
+                            <div style={{ fontSize: '11px', color: '#666' }}>Pace</div>
+                            <div style={{ fontSize: '16px', fontWeight: 600 }}>{game.pace}</div>
+                          </div>
+                          <div style={{ background: '#1a1a1a', padding: '8px', borderRadius: '6px', textAlign: 'center' }}>
+                            <div style={{ fontSize: '11px', color: '#666' }}>Projected</div>
+                            <div style={{ fontSize: '16px', fontWeight: 600 }}>{game.projected}</div>
+                          </div>
+                          <div style={{ background: '#1a1a1a', padding: '8px', borderRadius: '6px', textAlign: 'center' }}>
+                            <div style={{ fontSize: '11px', color: '#666' }}>Inn Left</div>
+                            <div style={{ fontSize: '16px', fontWeight: 600 }}>{game.inningsRemaining?.toFixed(1)}</div>
+                          </div>
+                          <div style={{ background: '#1a1a1a', padding: '8px', borderRadius: '6px', textAlign: 'center' }}>
+                            <div style={{ fontSize: '11px', color: '#666' }}>Extras?</div>
+                            <div style={{ fontSize: '16px', fontWeight: 600 }}>{game.inning >= 8 && game.awayScore === game.homeScore ? '⚠️' : '—'}</div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                          <div style={{ background: noEdge.total >= 6 ? '#14532d' : '#1a1a1a', padding: '12px', borderRadius: '8px' }}>
+                            <div style={{ fontSize: '12px', color: '#888', marginBottom: '4px' }}>NO 8.5</div>
+                            <div style={{ fontSize: '20px', fontWeight: 700, color: noEdge.total >= 8 ? '#22c55e' : noEdge.total >= 6 ? '#84cc16' : '#fff' }}>
+                              {noEdge.total}/10
+                            </div>
+                            <div style={{ fontSize: '12px', color: '#888' }}>{noEdge.rating}</div>
+                          </div>
+                          <div style={{ background: yesEdge.total >= 6 ? '#14532d' : '#1a1a1a', padding: '12px', borderRadius: '8px' }}>
+                            <div style={{ fontSize: '12px', color: '#888', marginBottom: '4px' }}>YES 8.5</div>
+                            <div style={{ fontSize: '20px', fontWeight: 700, color: yesEdge.total >= 8 ? '#22c55e' : yesEdge.total >= 6 ? '#84cc16' : '#fff' }}>
+                              {yesEdge.total}/10
+                            </div>
+                            <div style={{ fontSize: '12px', color: '#888' }}>{yesEdge.rating}</div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+
+                <h3 style={{ fontSize: '14px', color: '#888', margin: '24px 0 12px', fontWeight: 600 }}>
+                  UPCOMING — Pre-Bet Analysis
+                </h3>
+                {upcomingGames.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '20px', color: '#444' }}>No upcoming games</div>
+                ) : (
+                  upcomingGames.slice(0, 5).map(game => (
+                    <div key={game.id} style={{ background: '#111', borderRadius: '10px', padding: '14px', marginBottom: '8px', border: '1px solid #222' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <div>
+                          <div style={{ fontWeight: 600 }}>{game.away} @ {game.home}</div>
+                          <div style={{ fontSize: '13px', color: '#666' }}>{game.startTime}</div>
+                        </div>
+                        <div style={{ fontSize: '13px', color: '#888' }}>Pre-game</div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {activeTab === 'scoreboard' && (
+              <div>
+                {loading ? (
+                  <div style={{ textAlign: 'center', padding: '40px', color: '#666' }}>Loading games...</div>
+                ) : (
+                  <>
+                    {liveGames.length > 0 && (
+                      <div style={{ marginBottom: '24px' }}>
+                        <h3 style={{ fontSize: '14px', color: '#888', marginBottom: '12px', fontWeight: 600 }}>
+                          🔴 LIVE ({liveGames.length})
+                        </h3>
+                        <div style={{ display: 'grid', gap: '8px' }}>
+                          {liveGames.map(g => (
+                            <div key={g.id} style={{ background: '#151515', borderRadius: '10px', padding: '14px', border: '1px solid #333' }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <div>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                                    <span style={{ fontWeight: 600, width: '40px' }}>{g.away}</span>
+                                    <span style={{ fontSize: '20px', fontWeight: 700 }}>{g.awayScore}</span>
+                                  </div>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <span style={{ fontWeight: 600, width: '40px' }}>{g.home}</span>
+                                    <span style={{ fontSize: '20px', fontWeight: 700 }}>{g.homeScore}</span>
+                                  </div>
+                                </div>
+                                <div style={{ textAlign: 'right' }}>
+                                  <div style={{ fontSize: '13px', color: '#f97316', fontWeight: 600 }}>{g.inningHalf} {g.inning}</div>
+                                  <div style={{ fontSize: '12px', color: '#666' }}>Pace: {g.pace}</div>
+                                  <div style={{ fontSize: '12px', color: '#666' }}>Proj: {g.projected}</div>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {upcomingGames.length > 0 && (
+                      <div style={{ marginBottom: '24px' }}>
+                        <h3 style={{ fontSize: '14px', color: '#888', marginBottom: '12px', fontWeight: 600 }}>
+                          UPCOMING ({upcomingGames.length})
+                        </h3>
+                        <div style={{ display: 'grid', gap: '8px' }}>
+                          {upcomingGames.map(g => (
+                            <div key={g.id} style={{ background: '#111', borderRadius: '10px', padding: '14px', border: '1px solid #222' }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <div>
+                                  <span style={{ fontWeight: 600 }}>{g.away}</span>
+                                  <span style={{ color: '#666', margin: '0 8px' }}>@</span>
+                                  <span style={{ fontWeight: 600 }}>{g.home}</span>
+                                </div>
+                                <div style={{ color: '#888', fontSize: '13px' }}>{g.startTime}</div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {finalGames.length > 0 && (
+                      <div>
+                        <h3 style={{ fontSize: '14px', color: '#888', marginBottom: '12px', fontWeight: 600 }}>
+                          FINAL ({finalGames.length})
+                        </h3>
+                        <div style={{ display: 'grid', gap: '8px' }}>
+                          {finalGames.map(g => (
+                            <div key={g.id} style={{ background: '#0a0a0a', borderRadius: '10px', padding: '14px', border: '1px solid #1a1a1a', opacity: 0.7 }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <div>
+                                  <div style={{ marginBottom: '4px' }}>
+                                    <span style={{ fontWeight: 600, width: '40px', display: 'inline-block' }}>{g.away}</span>
+                                    <span style={{ marginLeft: '8px', fontWeight: 700 }}>{g.awayScore}</span>
+                                  </div>
+                                  <div>
+                                    <span style={{ fontWeight: 600, width: '40px', display: 'inline-block' }}>{g.home}</span>
+                                    <span style={{ marginLeft: '8px', fontWeight: 700 }}>{g.homeScore}</span>
+                                  </div>
+                                </div>
+                                <div style={{ textAlign: 'right' }}>
+                                  <div style={{ fontSize: '13px', color: '#666' }}>Final{g.extraInnings ? ` (${g.inning})` : ''}</div>
+                                  <div style={{ fontSize: '12px', color: '#888' }}>Total: {g.totalRuns}</div>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {games.length === 0 && (
+                      <div style={{ textAlign: 'center', padding: '40px', color: '#444' }}>
+                        No games scheduled today
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.render(<MLBPositionTracker />, document.getElementById('root'));
+  </script>
+</body>
+</html>
